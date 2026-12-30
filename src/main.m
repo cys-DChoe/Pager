@@ -1,8 +1,11 @@
 // Pager — 슬랙에 안 읽은 알림이 있으면 메뉴 막대 아이콘에 빨간 점을 띄움
-// Dock 의 슬랙 배지("3", "•" 등)를 1초마다 읽음. 권한이 필요 없고 메시지 내용은 안 읽음
+// Dock 의 슬랙 배지("3", "•" 등)를 1초마다 읽음. 메시지 내용은 안 읽음
+// 누르면 슬랙을 엶. 다른 데스크탑에 있으면 먼저 그리로 넘어감 (Mission Slider 가 없을 때만 Ctrl+숫자를 보내고, 거기에 손쉬운 사용 권한을 씀)
 #import <Cocoa/Cocoa.h>
 #import <ServiceManagement/ServiceManagement.h>
+#import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
+#import "jump.h"
 #import "update.h"
 
 static NSString *const kSlack = @"com.tinyspeck.slackmacgap";
@@ -65,6 +68,7 @@ static PDot *add_dot(NSButton *b) {
 @property (strong) PDot *dot;
 @property (strong) NSTimer *timer;
 @property (copy) NSString *last;
+@property BOOL jumping;
 @end
 
 @implementation App
@@ -104,6 +108,30 @@ static PDot *add_dot(NSButton *b) {
     [self openSlack:nil];
 }
 - (void)openSlack:(id)sender {
+    NSRunningApplication *s = [NSRunningApplication runningApplicationsWithBundleIdentifier:kSlack].firstObject;
+    if (!s) { [self activateSlack]; return; }
+    if (self.jumping) return;   // 넘어가는 중에 또 누름
+    self.jumping = YES;
+    pid_t pid = s.processIdentifier;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
+        double t = CACurrentMediaTime(), ms = -1; uint64_t space = 0; int desktop = 0; BOOL needAX = NO;
+        BOOL slider = jump_ask_slider(pid, &space);
+        double asked = (CACurrentMediaTime() - t) * 1000;
+        if (slider) { if (space) ms = jump_wait(space); }
+        else if ((desktop = jump_desktop_of(pid, &space))) { if (AXIsProcessTrusted()) ms = jump_go(desktop, space); else needAX = YES; }
+        double all = (CACurrentMediaTime() - t) * 1000;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.jumping = NO;
+            if (needAX) PLog(@"슬랙은 %d번 데스크탑: Mission Slider 가 없고 손쉬운 사용 권한도 없어서 그냥 엶", desktop);
+            else if (space) PLog(@"%@: %@", slider ? [NSString stringWithFormat:@"Mission Slider 에 부탁 (답 %.0fms)", asked] : [NSString stringWithFormat:@"Ctrl+%d", desktop],
+                                 ms < 0 ? @"1초 안에 안 넘어감 → 그냥 엶" : [NSString stringWithFormat:@"누르고 %.0fms 만에 넘어감", all]);
+            [self activateSlack];
+            static BOOL prompted; if (needAX && !prompted) { prompted = YES; [self askPermission:nil]; }
+        });
+    });
+}
+- (void)askPermission:(id)sender { AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt: @YES }); }
+- (void)activateSlack {
     NSURL *u = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:kSlack];
     if (!u) { PLog(@"슬랙 앱이 없음"); NSBeep(); return; }
     [NSWorkspace.sharedWorkspace openApplicationAtURL:u configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:^(NSRunningApplication *a, NSError *err) {
@@ -116,6 +144,8 @@ static PDot *add_dot(NSButton *b) {
         NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:t action:a keyEquivalent:@""]; it.target = self; [m addItem:it]; return it;
     };
     add(@"슬랙 열기", @selector(openSlack:));
+    BOOL slider = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.missionslider.app"].count > 0;
+    if (!slider && !AXIsProcessTrusted()) add(@"⚠️ 데스크탑 이동 권한 켜기…", @selector(askPermission:));
     [m addItem:NSMenuItem.separatorItem];
     add(@"로그인 시 자동 실행", @selector(toggleLogin:)).state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
     add(@"업데이트 자동 확인", @selector(toggleAutoUpdate:)).state = autoUpdateOn();

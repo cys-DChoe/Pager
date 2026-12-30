@@ -1,6 +1,6 @@
 #!/bin/bash
 # Pager.app 빌드 → dist/Pager.app, dist/Pager.dmg
-# 서명: 키체인에 "Mission Slider Signing" 인증서가 있으면 그걸로 (같은 인증서면 다시 빌드해도 로그인 항목 등록이 유지됨), 없으면 임시 서명
+# 서명: 키체인에 "Mission Slider Signing" 인증서가 있으면 그걸로 (같은 인증서면 다시 빌드해도 손쉬운 사용 권한이 유지됨), 없으면 임시 서명
 set -euo pipefail
 cd "$(dirname "$0")"
 VER=$(cat VERSION)
@@ -11,8 +11,8 @@ if security find-identity -p codesigning 2>/dev/null | grep -q "\"$ID\""; then S
 APP="$WORK/Pager.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun clang -arch arm64 -arch x86_64 -fobjc-arc -O2 -mmacosx-version-min=15.0 \
-  -framework Cocoa -framework ApplicationServices -framework ServiceManagement -framework Security \
-  -o "$APP/Contents/MacOS/Pager" src/main.m src/update.m
+  -framework Cocoa -framework QuartzCore -framework ApplicationServices -framework ServiceManagement -framework Security \
+  -o "$APP/Contents/MacOS/Pager" src/main.m src/jump.m src/update.m
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
